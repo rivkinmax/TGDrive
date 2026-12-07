@@ -72,18 +72,19 @@ public sealed class Store : IStore
         return await _db.GetCurrentVersionIdAsync(fileId, ct).ConfigureAwait(false);
     }
 
-    public async Task EnqueueAsync(string versionId, string path, string type, CancellationToken ct = default)
+    public async Task EnqueueAsync(string versionId, string path, string type, string? payload = null, CancellationToken ct = default)
     {
         const string sql = @"
-            INSERT INTO queue (version_id, path, type, status, created_at)
-            VALUES (@version_id, @path, @type, 'pending', @created_at);";
+            INSERT INTO queue (version_id, path, type, status, created_at, payload)
+            VALUES (@version_id, @path, @type, 'pending', @created_at, @payload);";
         
         var parameters = new Dictionary<string, object>
         {
             ["@version_id"] = versionId,
             ["@path"] = path,
             ["@type"] = type,
-            ["@created_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds()
+            ["@created_at"] = DateTimeOffset.UtcNow.ToUnixTimeSeconds(),
+            ["@payload"] = (object?)payload ?? DBNull.Value
         };
 
         await _db.ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
@@ -131,4 +132,24 @@ public sealed class Store : IStore
     {
         return await _db.GetAllBaseAsync(ct).ConfigureAwait(false);
     }
+    // === Queue (Outbox: read/update/delete) ===
+
+    public async Task<QueueItem?> GetNextPendingQueueItemAsync(CancellationToken ct = default)
+    {
+        return await _db.GetNextPendingQueueItemAsync(ct).ConfigureAwait(false);
+    }
+
+    public async Task UpdateQueueItemAsync(int id, string status, int retryCount, long? nextRetryAt, string? errorMessage, CancellationToken ct = default)
+    {
+        await _db.UpdateQueueItemAsync(id, status, retryCount, nextRetryAt, errorMessage, ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
+    {
+        await _db.DeleteQueueItemAsync(id, ct).ConfigureAwait(false);
+    }
 }
+
+
+
+

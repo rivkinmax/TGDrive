@@ -19,7 +19,10 @@ internal sealed class FakeStore : IStore
 
     public Task<bool> SaveRemoteMessageAsync(ChannelRecord record, CancellationToken ct = default) => Task.FromResult(true);
     public Task<string?> GetCurrentVersionIdAsync(string fileId, CancellationToken ct = default) => Task.FromResult<string?>(null);
-    public Task EnqueueAsync(string versionId, string path, string type, CancellationToken ct = default) => Task.CompletedTask;
+    public Task EnqueueAsync(string versionId, string path, string type, string? payload = null, CancellationToken ct = default) => Task.CompletedTask;
+    public Task<QueueItem?> GetNextPendingQueueItemAsync(CancellationToken ct = default) => Task.FromResult<QueueItem?>(null);
+    public Task UpdateQueueItemAsync(int id, string status, int retryCount, long? nextRetryAt, string? errorMessage, CancellationToken ct = default) => Task.CompletedTask;
+    public Task DeleteQueueItemAsync(int id, CancellationToken ct = default) => Task.CompletedTask;
 
     public Task UpsertLocalAsync(string path, string? fileId, string? sha256, long? size, long? mtime, bool isFolder, CancellationToken ct = default)
     {

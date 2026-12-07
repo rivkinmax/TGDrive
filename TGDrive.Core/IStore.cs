@@ -11,7 +11,11 @@ public interface IStore
     Task<string?> GetCurrentVersionIdAsync(string fileId, CancellationToken ct = default);
     
     // === Queue (existing) ===
-    Task EnqueueAsync(string versionId, string path, string type, CancellationToken ct = default);
+    Task EnqueueAsync(string versionId, string path, string type, string? payload = null, CancellationToken ct = default);
+    // === Queue (new: read/update/delete for Outbox) ===
+    Task<QueueItem?> GetNextPendingQueueItemAsync(CancellationToken ct = default);
+    Task UpdateQueueItemAsync(int id, string status, int retryCount, long? nextRetryAt, string? errorMessage, CancellationToken ct = default);
+    Task DeleteQueueItemAsync(int id, CancellationToken ct = default);
     
     // === Local state (new) ===
     Task UpsertLocalAsync(string path, string? fileId, string? sha256, long? size, long? mtime, bool isFolder, CancellationToken ct = default);

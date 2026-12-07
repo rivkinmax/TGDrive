@@ -4,6 +4,7 @@ using System.IO;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
+using TGDrive.Core;
 
 namespace TGDrive.Storage;
 
@@ -333,6 +334,66 @@ public sealed class Db : IDisposable
         return result;
     }
 
+    // === Queue аксессоры (для Outbox) ===
+
+    public async Task<QueueItem?> GetNextPendingQueueItemAsync(CancellationToken ct = default)
+    {
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = @"
+            SELECT id, version_id, path, type, status, created_at, payload, retry_count, next_retry_at, error_message
+            FROM queue
+            WHERE status = 'pending'
+              AND (next_retry_at IS NULL OR next_retry_at <= @now)
+            ORDER BY created_at ASC
+            LIMIT 1;";
+        cmd.Parameters.AddWithValue("@now", DateTimeOffset.UtcNow.ToUnixTimeSeconds());
+
+        using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        if (!await reader.ReadAsync(ct).ConfigureAwait(false)) return null;
+
+        return new QueueItem
+        {
+            Id = reader.GetInt32(0),
+            VersionId = reader.IsDBNull(1) ? "" : reader.GetString(1),
+            Path = reader.IsDBNull(2) ? "" : reader.GetString(2),
+            Type = reader.IsDBNull(3) ? "" : reader.GetString(3),
+            Status = reader.IsDBNull(4) ? "pending" : reader.GetString(4),
+            CreatedAt = reader.GetInt64(5),
+            Payload = reader.IsDBNull(6) ? null : reader.GetString(6),
+            RetryCount = reader.IsDBNull(7) ? 0 : reader.GetInt32(7),
+            NextRetryAt = reader.IsDBNull(8) ? null : (long?)reader.GetInt64(8),
+            ErrorMessage = reader.IsDBNull(9) ? null : reader.GetString(9)
+        };
+    }
+
+    public async Task UpdateQueueItemAsync(int id, string status, int retryCount, long? nextRetryAt, string? errorMessage, CancellationToken ct = default)
+    {
+        const string sql = @"
+            UPDATE queue
+            SET status = @status,
+                retry_count = @retry_count,
+                next_retry_at = @next_retry_at,
+                error_message = @error_message
+            WHERE id = @id;";
+
+        var parameters = new Dictionary<string, object>
+        {
+            ["@id"] = id,
+            ["@status"] = status,
+            ["@retry_count"] = retryCount,
+            ["@next_retry_at"] = (object?)nextRetryAt ?? DBNull.Value,
+            ["@error_message"] = (object?)errorMessage ?? DBNull.Value
+        };
+
+        await ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
+    }
+
+    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
+    {
+        const string sql = "DELETE FROM queue WHERE id = @id;";
+        var parameters = new Dictionary<string, object> { ["@id"] = id };
+        await ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
+    }
     public void Dispose()
     {
         if (_disposed) return;
@@ -341,3 +402,4 @@ public sealed class Db : IDisposable
         _disposed = true;
     }
 }
+
