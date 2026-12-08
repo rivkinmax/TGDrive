@@ -144,10 +144,17 @@ public sealed class Store : IStore
         await _db.UpdateQueueItemAsync(id, status, retryCount, nextRetryAt, errorMessage, ct).ConfigureAwait(false);
     }
 
-    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
-    {
-        await _db.DeleteQueueItemAsync(id, ct).ConfigureAwait(false);
-    }
+    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
+    {
+        await _db.DeleteQueueItemAsync(id, ct).ConfigureAwait(false);
+    }
+
+    // === Remote snapshot folding ===
+
+    public async Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default)
+    {
+        return await _db.GetAllRemoteMessagesAsync(ct).ConfigureAwait(false);
+    }
 }
 
 

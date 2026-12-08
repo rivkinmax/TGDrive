@@ -481,5 +481,7 @@ public class OutboxWorkerTests
         public Task DeleteBaseAsync(string path, CancellationToken ct = default) => throw new NotSupportedException();
 
         public Task<List<(string Path, string? FileId, string? VersionId, string? Sha256, long? Size, long? Mtime, bool IsFolder)>> GetAllBaseAsync(CancellationToken ct = default) => throw new NotSupportedException();
+
+        public Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default) => throw new NotSupportedException();
     }
 }
