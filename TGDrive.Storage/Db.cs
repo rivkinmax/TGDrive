@@ -1,6 +1,7 @@
 ﻿using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using Microsoft.Data.Sqlite;
@@ -20,7 +21,7 @@ public sealed class Db : IDisposable
         {
             Directory.CreateDirectory(dir);
         }
-        
+
         _connection = new SqliteConnection($"Data Source={dbPath};Mode=ReadWriteCreate;Pooling=False;");
         _connection.Open();
 
@@ -58,7 +59,8 @@ public sealed class Db : IDisposable
                 mtime INTEGER,
                 device_id TEXT,
                 td_file_id INTEGER,
-                applied INTEGER DEFAULT 0
+                applied INTEGER DEFAULT 0,
+                service_json TEXT
             );
 
             CREATE INDEX IF NOT EXISTS idx_messages_path_lower ON messages(path_lower);
@@ -107,13 +109,13 @@ public sealed class Db : IDisposable
 
     private void MigrateSchema()
     {
-        var columnsToAdd = new[] { "file_id TEXT", "path_lower TEXT", "td_file_id INTEGER" };
+        var columnsToAdd = new[] { "file_id TEXT", "path_lower TEXT", "td_file_id INTEGER", "service_json TEXT" };
         foreach (var col in columnsToAdd)
         {
             try { Execute($"ALTER TABLE messages ADD COLUMN {col};"); }
             catch (SqliteException) { }
         }
-        
+
         try { Execute("CREATE UNIQUE INDEX IF NOT EXISTS uq_messages_version ON messages(version_id) WHERE version_id != '';"); }
         catch (SqliteException) { }
 
@@ -388,51 +390,70 @@ public sealed class Db : IDisposable
         await ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
     }
 
-    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
-    {
-        const string sql = "DELETE FROM queue WHERE id = @id;";
-        var parameters = new Dictionary<string, object> { ["@id"] = id };
-        await ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
-    }
-
-    // === Remote snapshot folding ===
-
-    public async Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default)
-    {
-        var result = new List<ChannelRecord>();
-        using var cmd = _connection.CreateCommand();
-        cmd.CommandText = "SELECT message_id, version_id, file_id, path, path_lower, type, parent_version_id, sha256, size, mtime, device_id, td_file_id FROM messages ORDER BY message_id ASC;";
-        using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
-        while (await reader.ReadAsync(ct).ConfigureAwait(false))
-        {
-            string type = reader.IsDBNull(5) ? "" : reader.GetString(5);
-
-            FileMetadata? fileMeta = null;
-            if (type == "f")
-            {
-                fileMeta = new FileMetadata(
-                    FileId: reader.IsDBNull(2) ? "" : reader.GetString(2),
-                    VersionId: reader.IsDBNull(1) ? "" : reader.GetString(1),
-                    ParentVersionId: reader.IsDBNull(6) ? "" : reader.GetString(6),
-                    Sha256Hex: reader.IsDBNull(7) ? "" : reader.GetString(7),
-                    Size: reader.IsDBNull(8) ? 0 : reader.GetInt64(8),
-                    MtimeUnix: reader.IsDBNull(9) ? 0 : reader.GetInt64(9),
-                    DeviceId: reader.IsDBNull(10) ? "" : reader.GetString(10)
-                );
-            }
-
-            result.Add(new ChannelRecord
-            {
-                MessageId = reader.GetInt64(0),
-                RecordType = type,
-                Path = reader.IsDBNull(3) ? "" : reader.GetString(3),
-                FileMeta = fileMeta,
-                TdFileId = reader.IsDBNull(11) ? null : (int?)reader.GetInt32(11),
-                RawJson = default
-            });
-        }
-        return result;
-    }
+    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
+    {
+        const string sql = "DELETE FROM queue WHERE id = @id;";
+        var parameters = new Dictionary<string, object> { ["@id"] = id };
+        await ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
+    }
+
+    // === Remote snapshot folding ===
+
+    public async Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default)
+    {
+        var result = new List<ChannelRecord>();
+        using var cmd = _connection.CreateCommand();
+        cmd.CommandText = "SELECT message_id, version_id, file_id, path, path_lower, type, parent_version_id, sha256, size, mtime, device_id, td_file_id, service_json FROM messages ORDER BY message_id ASC;";
+        using var reader = await cmd.ExecuteReaderAsync(ct).ConfigureAwait(false);
+        while (await reader.ReadAsync(ct).ConfigureAwait(false))
+        {
+            string type = reader.IsDBNull(5) ? "" : reader.GetString(5);
+
+            FileMetadata? fileMeta = null;
+            if (type == "f")
+            {
+                fileMeta = new FileMetadata(
+                    FileId: reader.IsDBNull(2) ? "" : reader.GetString(2),
+                    VersionId: reader.IsDBNull(1) ? "" : reader.GetString(1),
+                    ParentVersionId: reader.IsDBNull(6) ? "" : reader.GetString(6),
+                    Sha256Hex: reader.IsDBNull(7) ? "" : reader.GetString(7),
+                    Size: reader.IsDBNull(8) ? 0 : reader.GetInt64(8),
+                    MtimeUnix: reader.IsDBNull(9) ? 0 : reader.GetInt64(9),
+                    DeviceId: reader.IsDBNull(10) ? "" : reader.GetString(10)
+                );
+            }
+
+            JsonElement rawJson = default;
+            if (!reader.IsDBNull(12))
+            {
+                string serviceJson = reader.GetString(12);
+                if (!string.IsNullOrWhiteSpace(serviceJson))
+                {
+                    try
+                    {
+                        using var doc = JsonDocument.Parse(serviceJson);
+                        rawJson = doc.RootElement.Clone();
+                    }
+                    catch (JsonException)
+                    {
+                        rawJson = default;
+                    }
+                }
+            }
+
+            result.Add(new ChannelRecord
+            {
+                MessageId = reader.GetInt64(0),
+                RecordType = type,
+                Path = reader.IsDBNull(3) ? "" : reader.GetString(3),
+                FileMeta = fileMeta,
+                TdFileId = reader.IsDBNull(11) ? null : (int?)reader.GetInt32(11),
+                RawJson = rawJson
+            });
+        }
+        return result;
+    }
+
     public void Dispose()
     {
         if (_disposed) return;
@@ -441,4 +462,3 @@ public sealed class Db : IDisposable
         _disposed = true;
     }
 }
-

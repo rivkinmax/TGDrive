@@ -1,5 +1,6 @@
 ﻿using System;
 using System.Collections.Generic;
+using System.Text.Json;
 using System.Threading;
 using System.Threading.Tasks;
 using TGDrive.Core;
@@ -21,7 +22,13 @@ public sealed class Store : IStore
 
         string pathLower = record.Path.ToLowerInvariant();
         long? tdFileId = record.TdFileId;
-        
+
+        string? serviceJson = null;
+        if (record.RecordType != "f" && record.RawJson.ValueKind != JsonValueKind.Undefined)
+        {
+            serviceJson = record.RawJson.GetRawText();
+        }
+
         string? fileId = null;
         string? versionId = null;
         string? parentVersionId = null;
@@ -42,10 +49,10 @@ public sealed class Store : IStore
         }
 
         const string sql = @"
-            INSERT OR IGNORE INTO messages 
-            (message_id, version_id, file_id, path, path_lower, type, parent_version_id, sha256, size, mtime, device_id, td_file_id, applied)
-            VALUES 
-            (@message_id, @version_id, @file_id, @path, @path_lower, @type, @parent_version_id, @sha256, @size, @mtime, @device_id, @td_file_id, 0);";
+            INSERT OR IGNORE INTO messages
+            (message_id, version_id, file_id, path, path_lower, type, parent_version_id, sha256, size, mtime, device_id, td_file_id, applied, service_json)
+            VALUES
+            (@message_id, @version_id, @file_id, @path, @path_lower, @type, @parent_version_id, @sha256, @size, @mtime, @device_id, @td_file_id, 0, @service_json);";
 
         var parameters = new Dictionary<string, object>
         {
@@ -60,7 +67,8 @@ public sealed class Store : IStore
             ["@size"] = size ?? 0,
             ["@mtime"] = mtime ?? 0,
             ["@device_id"] = deviceId ?? "",
-            ["@td_file_id"] = tdFileId ?? 0
+            ["@td_file_id"] = tdFileId ?? 0,
+            ["@service_json"] = (object?)serviceJson ?? DBNull.Value
         };
 
         int rowsAffected = await _db.ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
@@ -77,7 +85,7 @@ public sealed class Store : IStore
         const string sql = @"
             INSERT INTO queue (version_id, path, type, status, created_at, payload)
             VALUES (@version_id, @path, @type, 'pending', @created_at, @payload);";
-        
+
         var parameters = new Dictionary<string, object>
         {
             ["@version_id"] = versionId,
@@ -89,6 +97,7 @@ public sealed class Store : IStore
 
         await _db.ExecuteAsync(sql, parameters, ct).ConfigureAwait(false);
     }
+
     // === Local state ===
 
     public async Task UpsertLocalAsync(string path, string? fileId, string? sha256, long? size, long? mtime, bool isFolder, CancellationToken ct = default)
@@ -132,6 +141,7 @@ public sealed class Store : IStore
     {
         return await _db.GetAllBaseAsync(ct).ConfigureAwait(false);
     }
+
     // === Queue (Outbox: read/update/delete) ===
 
     public async Task<QueueItem?> GetNextPendingQueueItemAsync(CancellationToken ct = default)
@@ -144,16 +154,15 @@ public sealed class Store : IStore
         await _db.UpdateQueueItemAsync(id, status, retryCount, nextRetryAt, errorMessage, ct).ConfigureAwait(false);
     }
 
-    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
-    {
-        await _db.DeleteQueueItemAsync(id, ct).ConfigureAwait(false);
-    }
-
-    // === Remote snapshot folding ===
-
-    public async Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default)
-    {
-        return await _db.GetAllRemoteMessagesAsync(ct).ConfigureAwait(false);
-    }
-}
+    public async Task DeleteQueueItemAsync(int id, CancellationToken ct = default)
+    {
+        await _db.DeleteQueueItemAsync(id, ct).ConfigureAwait(false);
+    }
 
+    // === Remote snapshot folding ===
+
+    public async Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default)
+    {
+        return await _db.GetAllRemoteMessagesAsync(ct).ConfigureAwait(false);
+    }
+}
