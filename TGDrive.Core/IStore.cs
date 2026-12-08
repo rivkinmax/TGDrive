@@ -27,8 +27,12 @@ public interface IStore
     Task UpsertBaseAsync(string path, string? fileId, string? versionId, string? sha256, long? size, long? mtime, bool isFolder, CancellationToken ct = default);
     Task<(string? FileId, string? VersionId, string? Sha256, long? Size, long? Mtime, bool IsFolder)?> GetBaseAsync(string path, CancellationToken ct = default);
     Task DeleteBaseAsync(string path, CancellationToken ct = default);
-    Task<List<(string Path, string? FileId, string? VersionId, string? Sha256, long? Size, long? Mtime, bool IsFolder)>> GetAllBaseAsync(CancellationToken ct = default);
-
-    // === Remote snapshot folding ===
-    Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default);
+    Task<List<(string Path, string? FileId, string? VersionId, string? Sha256, long? Size, long? Mtime, bool IsFolder)>> GetAllBaseAsync(CancellationToken ct = default);
+
+
+
+    // === Remote snapshot folding ===
+
+    Task<List<ChannelRecord>> GetAllRemoteMessagesAsync(CancellationToken ct = default);
+
 }
